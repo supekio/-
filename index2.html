@@ -1,0 +1,374 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ココフォリア ログアナライザー (CoC6/7版)</title>
+  <style>
+    :root {
+      --bg-color: #f8f9fa;
+      --card-bg: #ffffff;
+      --border-color: #e9ecef;
+      --text-color: #333333;
+      --primary-color: #2c3e50;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background-color: var(--bg-color);
+      color: var(--text-color);
+      padding: 20px;
+      max-width: 1000px;
+      margin: 0 auto;
+    }
+
+    h1 { font-size: 1.4rem; color: var(--primary-color); margin-bottom: 16px; text-align: center; }
+
+    /* ドラッグ＆ドロップエリア */
+    #drop-zone {
+      border: 2px dashed #cbd5e0;
+      border-radius: 12px;
+      padding: 30px;
+      text-align: center;
+      background-color: var(--card-bg);
+      cursor: pointer;
+      transition: all 0.2s ease;
+      margin-bottom: 20px;
+    }
+    #drop-zone.dragover { border-color: #4299e1; background-color: #ebf8ff; }
+
+    /* 設定・フィルターエリア */
+    .filter-section {
+      background: var(--card-bg);
+      padding: 16px;
+      border-radius: 12px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+      margin-bottom: 20px;
+    }
+    .filter-group { margin-bottom: 12px; }
+    .filter-title { font-weight: bold; font-size: 0.85rem; color: #718096; margin-bottom: 6px; }
+    
+    .btn-group { display: flex; flex-wrap: wrap; gap: 6px; }
+    .btn {
+      background: #edf2f7;
+      color: #4a5568;
+      border: 1px solid #cbd5e0;
+      padding: 6px 12px;
+      font-size: 0.85rem;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      user-select: none;
+    }
+    .btn:hover { background: #e2e8f0; }
+    .btn.active {
+      background: var(--primary-color);
+      color: #fff;
+      border-color: var(--primary-color);
+    }
+
+    /* 6版/7版 切替ラジオ */
+    .edition-selector { display: flex; gap: 15px; margin-bottom: 12px; }
+    .edition-selector label { font-size: 0.9rem; font-weight: bold; cursor: pointer; }
+
+    /* テーブル表示 */
+    .table-container {
+      background: var(--card-bg);
+      border-radius: 12px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+      overflow-x: auto;
+    }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: 12px 10px; border-bottom: 1px solid var(--border-color); font-size: 0.85rem; }
+    th { background: #f1f5f9; color: #475569; font-size: 0.8rem; }
+
+    /* バッジスタイリング */
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      font-weight: bold;
+      color: #fff;
+    }
+    .bg-critical { background-color: #e53e3e; }
+    .bg-extreme  { background-color: #dd6b20; }
+    .bg-special  { background-color: #805ad5; }
+    .bg-hard     { background-color: #3182ce; }
+    .bg-regular  { background-color: #38a169; }
+    .bg-success  { background-color: #38a169; }
+    .bg-failure  { background-color: #718096; }
+    .bg-fumble   { background-color: #1a202c; }
+
+    .count-info { font-size: 0.85rem; color: #718096; text-align: right; margin-bottom: 8px; }
+  </style>
+</head>
+<body>
+
+  <h1>ココフォリア ログアナライザー</h1>
+
+  <div id="drop-zone" onclick="document.getElementById('file-input').click()">
+    ログファイル（HTMLまたはTXT）をドラッグ＆ドロップ<br>
+    <span style="font-size:0.8rem; color:#a0aec0;">またはクリックしてファイルを選択</span>
+    <input type="file" id="file-input" style="display:none;" accept=".html,.htm,.txt">
+  </div>
+
+  <div class="filter-section">
+    <div class="edition-selector">
+      <span>ルール選択:</span>
+      <label><input type="radio" name="edition" value="6" checked onchange="parseLog()"> 6版</label>
+      <label><input type="radio" name="edition" value="7" onchange="parseLog()"> 7版</label>
+    </div>
+
+    <div class="filter-group">
+      <div class="filter-title">キャラクター絞り込み (複数選択可)</div>
+      <div id="char-buttons" class="btn-group">
+        <span style="font-size:0.8rem; color:#a0aec0;">ログを読み込んでください</span>
+      </div>
+    </div>
+
+    <div class="filter-group">
+      <div class="filter-title">成否絞り込み (複数選択可)</div>
+      <div id="result-buttons" class="btn-group"></div>
+    </div>
+  </div>
+
+  <div class="count-info" id="count-info">表示件数: 0 件</div>
+
+  <div class="table-container">
+    <table>
+      <thead>
+        <tr>
+          <th>時間</th>
+          <th>キャラクター名</th>
+          <th>技能名</th>
+          <th>出目</th>
+          <th>成否</th>
+        </tr>
+      </thead>
+      <tbody id="log-table-body">
+        <tr>
+          <td colspan="5" style="text-align:center; color:#a0aec0;">データがありません</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <script>
+    let rawLogText = "";
+    let parsedData = [];
+    let selectedChars = new Set();
+    let selectedResults = new Set();
+
+    const resultTypes = {
+      '6': ['クリティカル', 'スペシャル', '成功', '失敗', 'ファンブル'],
+      '7': ['クリティカル', 'イクストリーム成功', 'ハード成功', 'レギュラー成功', '失敗', 'ファンブル']
+    };
+
+    // ドロップゾーンのイベント処理
+    const dropZone = document.getElementById('drop-zone');
+    const fileInput = document.getElementById('file-input');
+
+    dropZone.addEventListener('dragover', (e) => { e.preventDefault(); dropZone.classList.add('dragover'); });
+    dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+    dropZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropZone.classList.remove('dragover');
+      if (e.dataTransfer.files.length > 0) handleFile(e.dataTransfer.files[0]);
+    });
+    fileInput.addEventListener('change', (e) => {
+      if (e.target.files.length > 0) handleFile(e.target.files[0]);
+    });
+
+    function handleFile(file) {
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        rawLogText = e.target.result;
+        initResultFilters();
+        parseLog();
+      };
+      reader.readAsText(file);
+    }
+
+    // 版に応じた成否フィルターボタンを作成
+    function initResultFilters() {
+      const edition = document.querySelector('input[name="edition"]:checked').value;
+      const container = document.getElementById('result-buttons');
+      container.innerHTML = '';
+      selectedResults.clear();
+
+      resultTypes[edition].forEach(res => {
+        const btn = document.createElement('button');
+        btn.className = 'btn';
+        btn.innerText = res;
+        btn.onclick = () => {
+          if (selectedResults.has(res)) {
+            selectedResults.delete(res);
+            btn.classList.remove('active');
+          } else {
+            selectedResults.add(res);
+            btn.classList.add('active');
+          }
+          renderTable();
+        };
+        container.appendChild(btn);
+      });
+    }
+
+    function parseLog() {
+      if (!rawLogText) return;
+      const edition = document.querySelector('input[name="edition"]:checked').value;
+      initResultFilters();
+
+      parsedData = [];
+      const charSet = new Set();
+
+      // HTMLログ・テキストログ双方の行・ブロック切り出し処理
+      const doc = new DOMParser().parseTextFromString(rawLogText, 'text/html');
+      const lines = doc.querySelectorAll('p');
+
+      if (lines.length > 0) {
+        // HTMLログ形式
+        lines.forEach(p => {
+          const spans = p.querySelectorAll('span');
+          if (spans.length >= 3) {
+            const time = spans[0].innerText.trim();
+            const name = spans[1].innerText.trim();
+            const msg = spans[2].innerText.trim();
+            processLogLine(time, name, msg, edition, charSet);
+          }
+        });
+      } else {
+        // テキストログ形式 ([時間] 名前 : メッセージ)
+        const textLines = rawLogText.split('\n');
+        const reg = /^\[(.*?)\]\s*(.*?)\s*:\s*(.*)$/;
+        textLines.forEach(line => {
+          const match = line.match(reg);
+          if (match) {
+            processLogLine(match[1], match[2], match[3], edition, charSet);
+          }
+        });
+      }
+
+      // キャラクターフィルターボタンの生成
+      const charContainer = document.getElementById('char-buttons');
+      charContainer.innerHTML = '';
+      selectedChars.clear();
+
+      charSet.forEach(charName => {
+        const btn = document.createElement('button');
+        btn.className = 'btn';
+        btn.innerText = charName;
+        btn.onclick = () => {
+          if (selectedChars.has(charName)) {
+            selectedChars.delete(charName);
+            btn.classList.remove('active');
+          } else {
+            selectedChars.add(charName);
+            btn.classList.add('active');
+          }
+          renderTable();
+        };
+        charContainer.appendChild(btn);
+      });
+
+      renderTable();
+    }
+
+    function processLogLine(time, name, msg, edition, charSet) {
+      // ダイスボットの判定結果ログを抽出 (例: CCB<=50, 1D100<=50, CC<=50 など)
+      // 例: (1D100<=50) ＞ 15 ＞ 成功
+      const rollMatch = msg.match(/(?:CCB?|1D100|x5)[^＞]*＞\s*(\d+)\s*＞\s*(.+)$/i) || 
+                        msg.match(/＞\s*(\d+)\s*＞\s*(.+)$/);
+
+      if (!rollMatch) return;
+
+      const diceVal = rollMatch[1];
+      const rawResult = rollMatch[2].trim();
+
+      // 技能名の抽出 (ダイス式の前の部分)
+      let skillName = msg.split(/【|】|CCB?|1D100/i)[1] || msg.split('＞')[0];
+      skillName = skillName.replace(/[\(（].*?[\)）]/g, '').trim() || 'ダイス判定';
+
+      // 版に応じた判定の正規化
+      let normalizedResult = "";
+      if (edition === '6') {
+        if (rawResult.includes('決定的成功') || rawResult.includes('クリティカル')) normalizedResult = 'クリティカル';
+        else if (rawResult.includes('スペシャル')) normalizedResult = 'スペシャル';
+        else if (rawResult.includes('成功')) normalizedResult = '成功';
+        else if (rawResult.includes('致命的失敗') || rawResult.includes('ファンブル')) normalizedResult = 'ファンブル';
+        else if (rawResult.includes('失敗')) normalizedResult = '失敗';
+      } else {
+        if (rawResult.includes('クリティカル')) normalizedResult = 'クリティカル';
+        else if (rawResult.includes('イクストリーム成功')) normalizedResult = 'イクストリーム成功';
+        else if (rawResult.includes('ハード成功')) normalizedResult = 'ハード成功';
+        else if (rawResult.includes('レギュラー成功') || rawResult.includes('成功')) normalizedResult = 'レギュラー成功';
+        else if (rawResult.includes('ファンブル')) normalizedResult = 'ファンブル';
+        else if (rawResult.includes('失敗')) normalizedResult = '失敗';
+      }
+
+      if (normalizedResult) {
+        charSet.add(name);
+        parsedData.push({
+          time,
+          name,
+          skill: skillName,
+          dice: diceVal,
+          result: normalizedResult
+        });
+      }
+    }
+
+    function renderTable() {
+      const tbody = document.getElementById('log-table-body');
+      tbody.innerHTML = '';
+
+      const filtered = parsedData.filter(item => {
+        const charMatch = selectedChars.size === 0 || selectedChars.has(item.name);
+        const resultMatch = selectedResults.size === 0 || selectedResults.has(item.result);
+        return charMatch && resultMatch;
+      });
+
+      document.getElementById('count-info').innerText = `表示件数: ${filtered.length} 件`;
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:#a0aec0;">該当するログがありません</td></tr>`;
+        return;
+      }
+
+      filtered.forEach(item => {
+        const badgeClass = getBadgeClass(item.result);
+        tbody.innerHTML += `
+          <tr>
+            <td style="color:#718096; font-size:0.75rem;">${item.time}</td>
+            <td><strong>${escapeHtml(item.name)}</strong></td>
+            <td>${escapeHtml(item.skill)}</td>
+            <td><strong>${item.dice}</strong></td>
+            <td><span class="badge ${badgeClass}">${item.result}</span></td>
+          </tr>
+        `;
+      });
+    }
+
+    function getBadgeClass(result) {
+      switch (result) {
+        case 'クリティカル': return 'bg-critical';
+        case 'イクストリーム成功': return 'bg-extreme';
+        case 'スペシャル': return 'bg-special';
+        case 'ハード成功': return 'bg-hard';
+        case 'レギュラー成功':
+        case '成功': return 'bg-success';
+        case '失敗': return 'bg-failure';
+        case 'ファンブル': return 'bg-fumble';
+        default: return 'bg-failure';
+      }
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+  </script>
+</body>
+</html>
+</html>
